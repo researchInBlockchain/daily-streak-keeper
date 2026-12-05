@@ -1,61 +1,63 @@
 // The solving pipeline, independent of chrome.* so it can be tested in Node.
 //
-//   1. known solution from doocs/leetcode  -> run example tests -> submit
-//   2. (optional) AI writes one            -> run example tests -> submit
+//   1. known solutions (site-specific: doocs/leetcode, CodeChef editorials) -> test -> submit
+//   2. (optional) AI writes one -> test -> submit
 //      and every failure is fed back to the AI to fix, a few rounds at most.
 //
-// With settings.autoSubmit = false it stops after the example tests pass and
-// returns status "ready" so the user can submit with one click.
-import { doocsUrls, describeFailure, buildPrompt, extractCode, firstLine } from './lib.js';
+// `judge` is a site client:
+//   runTests(q, lang, code) -> {ok, feedback}             optional: sites without it skip straight to submit
+//   submit(q, lang, code)   -> {ok, feedback, runtime, memory}   optional: without it the result is "ready"
+// `known()` yields {source, code, lang?} candidates (lang defaults to settings.language).
+//
+// With settings.autoSubmit = false (or no judge.submit) it stops once a candidate passes
+// the tests and returns status "ready" so the user can submit with one click.
+import { buildPrompt, extractCode, firstLine } from './lib.js';
 import { chat as defaultChat } from './ai.js';
 
-export async function solve({ lc, q, settings, fetchText, chat = defaultChat, log = () => {} }) {
+export async function solve({ judge, q, settings, known = async function* () {}, chat = defaultChat, log = () => {} }) {
   const lang = settings.language;
   const snippet = q.codeSnippets?.find((s) => s.langSlug === lang)?.code;
-  if (!snippet) return { status: 'failed', message: `This problem has no ${lang} starter code.` };
+  if (!snippet && !q.stdio) return { status: 'failed', message: `This problem has no ${lang} starter code.` };
 
   let submissionsLeft = settings.maxSubmissions;
 
-  async function attempt(code) {
-    const run = await lc.runTests(q, lang, code);
-    if (run.status_code !== 10 || !run.correct_answer) {
-      return { ok: false, feedback: describeFailure(run, q.exampleTestcases) };
+  async function attempt(code, codeLang) {
+    if (judge.runTests) {
+      const run = await judge.runTests(q, codeLang, code);
+      if (!run.ok) return run;
     }
-    if (!settings.autoSubmit) return { ok: true, ready: true };
+    if (!settings.autoSubmit || !judge.submit) return { ok: true, ready: true };
     if (submissionsLeft <= 0) return { ok: false, stop: true, feedback: 'Daily submission limit reached.' };
     submissionsLeft--;
-    const res = await lc.submit(q, lang, code);
-    if (res.status_code === 10) return { ok: true, result: res };
-    return { ok: false, feedback: describeFailure(res) };
+    return judge.submit(q, codeLang, code);
   }
 
-  const done = (r, code, source) =>
+  const done = (r, code, codeLang, source) =>
     r.ready
-      ? { status: 'ready', code, source, message: 'Passed the example tests. Waiting for you to submit.' }
+      ? {
+          status: 'ready', code, lang: codeLang, source,
+          message: judge.runTests ? 'Passed the example tests. Waiting for you to submit.' : 'Solution ready. Waiting for you to submit.',
+        }
       : {
-          status: 'accepted', code, source,
-          runtime: r.result.status_runtime, memory: r.result.status_memory,
-          message: `Accepted (${r.result.status_runtime}, ${r.result.status_memory}).`,
+          status: 'accepted', code, lang: codeLang, source, runtime: r.runtime ?? '', memory: r.memory ?? '',
+          message: r.runtime ? `Accepted (${r.runtime}${r.memory ? `, ${r.memory}` : ''}).` : 'Accepted.',
         };
 
   let lastFeedback = '';
 
   if (settings.useRepo) {
-    const urls = doocsUrls(q, lang);
-    for (let i = 0; i < urls.length; i++) {
-      const code = await fetchText(urls[i]);
-      if (code == null) {
-        if (i === 0) await log('info', 'No known solution in the doocs/leetcode repository.');
-        break;
-      }
-      const source = `repo:${decodeURIComponent(urls[i].split('/').pop())}`;
-      await log('info', `Trying known solution (${source}).`);
-      const r = await attempt(code);
-      if (r.ok) return done(r, code, source);
+    let any = false;
+    for await (const k of known()) {
+      any = true;
+      const codeLang = k.lang ?? lang;
+      await log('info', `Trying known solution (${k.source}).`);
+      const r = await attempt(k.code, codeLang);
+      if (r.ok) return done(r, k.code, codeLang, k.source);
       lastFeedback = r.feedback;
-      await log('warn', `${source} did not pass: ${firstLine(r.feedback)}`);
+      await log('warn', `${k.source} did not pass: ${firstLine(r.feedback)}`);
       if (r.stop) return { status: 'failed', message: r.feedback };
     }
+    if (!any) await log('info', 'No known solution for this problem.');
   }
 
   if (settings.useAI && settings.ai?.apiKey) {
@@ -73,8 +75,8 @@ export async function solve({ lc, q, settings, fetchText, chat = defaultChat, lo
       }
       const code = extractCode(reply);
       messages.push({ role: 'assistant', content: '```' + lang + '\n' + code + '\n```' });
-      const r = await attempt(code);
-      if (r.ok) return done(r, code, source);
+      const r = await attempt(code, lang);
+      if (r.ok) return done(r, code, lang, source);
       lastFeedback = r.feedback;
       await log('warn', `AI attempt ${i} did not pass: ${firstLine(r.feedback)}`);
       if (r.stop) break;
@@ -88,7 +90,7 @@ export async function solve({ lc, q, settings, fetchText, chat = defaultChat, lo
   }
 
   const hint = settings.useAI && settings.ai?.apiKey
-    ? 'Neither the known solution nor the AI passed.'
+    ? 'Neither a known solution nor the AI passed.'
     : 'No working known solution today. Turn on the free AI backup in settings to cover days like this.';
   return { status: 'failed', message: lastFeedback ? `${hint}\nLast error: ${firstLine(lastFeedback)}` : hint };
 }

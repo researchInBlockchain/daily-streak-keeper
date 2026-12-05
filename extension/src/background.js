@@ -26,7 +26,7 @@ chrome.idle.onStateChanged.addListener((state) => {
 self.addEventListener('online', () => runDaily());
 
 chrome.cookies.onChanged.addListener(({ cookie, removed }) => {
-  if (!removed && cookie.name === 'LEETCODE_SESSION' && cookie.domain.endsWith('leetcode.com')) onLogin();
+  if (!removed && cookie.name === 'LEETCODE_SESSION' && cookie.domain.endsWith('leetcode.com')) onLogin('leetcode');
 });
 
 chrome.notifications.onClicked.addListener((id) => {
@@ -36,8 +36,8 @@ chrome.notifications.onClicked.addListener((id) => {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const handlers = {
-    run: () => runDaily({ manual: true }),
-    submit: () => submitReady(),
+    run: () => runDaily({ manual: true, site: msg.site }),
+    submit: () => submitReady(msg.site),
     testAI: () => testAI(msg.ai),
   };
   const h = handlers[msg?.type];

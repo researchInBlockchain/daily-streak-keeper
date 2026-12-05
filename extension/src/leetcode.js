@@ -3,7 +3,7 @@
 //  - In the extension the transport runs fetch() inside a leetcode.com tab, so the
 //    browser attaches your login and LeetCode's same-origin (CSRF/Referer) checks pass.
 //  - In the tests it is plain Node fetch with headers.
-import { sleep } from './lib.js';
+import { sleep, LC, doocsUrls, describeFailure } from './lib.js';
 
 export class LeetCodeError extends Error {
   constructor(message, status = 0) {
@@ -42,12 +42,37 @@ export class LeetCode {
     return j.data;
   }
 
+  // -> {username, isPremium} or null when logged out
   async whoami() {
     const d = await this.graphql('query { userStatus { isSignedIn username isPremium } }');
-    return d.userStatus;
+    return d.userStatus?.isSignedIn ? d.userStatus : null;
   }
 
-  async daily() {
+  // The site-independent shape the agent works with.
+  async today(me) {
+    const daily = await this.dailyRaw();
+    const q = daily.question;
+    return {
+      date: daily.date,
+      problem: {
+        id: q.questionFrontendId, title: q.title, slug: q.titleSlug,
+        difficulty: q.difficulty, link: LC + daily.link, questionId: q.questionId,
+      },
+      solved: daily.userStatus === 'Finish',
+      blocked: q.isPaidOnly && !me.isPremium ? "Today's problem needs LeetCode Premium." : '',
+      q,
+    };
+  }
+
+  async *known(q, lang, fetchText) {
+    for (const url of doocsUrls(q, lang)) {
+      const code = await fetchText(url);
+      if (code == null) return;
+      yield { source: `repo:${decodeURIComponent(url.split('/').pop())}`, code };
+    }
+  }
+
+  async dailyRaw() {
     const d = await this.graphql(`query {
       activeDailyCodingChallengeQuestion {
         date userStatus link
@@ -76,7 +101,10 @@ export class LeetCode {
       method: 'POST',
       body: { lang, question_id: q.questionId, typed_code: code, data_input: q.exampleTestcases },
     });
-    return this.poll(j.interpret_id);
+    const run = await this.poll(j.interpret_id);
+    return run.status_code === 10 && run.correct_answer
+      ? { ok: true }
+      : { ok: false, feedback: describeFailure(run, q.exampleTestcases) };
   }
 
   // Same as pressing "Submit".
@@ -86,6 +114,9 @@ export class LeetCode {
       body: { lang, question_id: q.questionId, typed_code: code },
     });
     if (!j.submission_id) throw new LeetCodeError('LeetCode did not accept the submission request');
-    return this.poll(String(j.submission_id), 180000);
+    const res = await this.poll(String(j.submission_id), 180000);
+    return res.status_code === 10
+      ? { ok: true, runtime: res.status_runtime, memory: res.status_memory }
+      : { ok: false, feedback: describeFailure(res) };
   }
 }

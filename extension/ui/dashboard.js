@@ -1,17 +1,21 @@
 import { LANGS, DEFAULT_SETTINGS, firstLine } from '../src/lib.js';
 import { AI_PROVIDERS } from '../src/ai.js';
+import { SITES } from '../src/sites.js';
 import {
   $, esc, send, loadAll, onStoreChange, currentToday, statusHTML, lastDays, weekHTML,
-  sourceLabel, toneOf, LOGIN_URL,
+  sourceLabel, toneOf, siteActions, problemName,
 } from './common.js';
 
-const LC = 'https://leetcode.com';
 let settings = structuredClone(DEFAULT_SETTINGS);
+const merge = (s = {}) => ({
+  ...DEFAULT_SETTINGS, ...s,
+  ai: { ...DEFAULT_SETTINGS.ai, ...(s.ai ?? {}) }, sites: { ...DEFAULT_SETTINGS.sites, ...(s.sites ?? {}) },
+});
 
 // ------------------------------------------------------------ settings I/O
 
 async function saveSettings(patch) {
-  settings = { ...settings, ...patch, ai: { ...settings.ai, ...(patch.ai ?? {}) } };
+  settings = { ...settings, ...patch, ai: { ...settings.ai, ...(patch.ai ?? {}) }, sites: { ...settings.sites, ...(patch.sites ?? {}) } };
   await chrome.storage.local.set({ settings });
   const badge = $('#saved');
   badge.hidden = false;
@@ -101,25 +105,49 @@ function wireForm() {
   });
 
   $('#try-run').addEventListener('click', () => { send({ type: 'run' }); location.hash = '#today'; });
+
+  // Turning a site on asks for its host permission (needs this click, as the browser requires).
+  $('#site-list').addEventListener('change', async (e) => {
+    const site = e.target.dataset.site;
+    if (!site) return;
+    if (e.target.checked) {
+      const granted = await chrome.permissions.request({ origins: SITES[site].origins });
+      if (!granted) { e.target.checked = false; return; }
+    }
+    await saveSettings({ sites: { [site]: e.target.checked } });
+    render();
+  });
   $('#clear-log').addEventListener('click', () => chrome.storage.local.set({ log: [] }));
 }
 
 // ------------------------------------------------------------- rendering
 
-async function renderSetup(account) {
-  const session = await chrome.cookies.get({ url: LC, name: 'LEETCODE_SESSION' });
-  const loggedIn = !!session?.value;
-  const login = $('#step-login');
-  login.className = `step ${loggedIn ? 'done' : 'todo'}`;
-  $('#login-state').innerHTML = loggedIn
-    ? `<span class="pill ok">Logged in${account?.username ? ` as ${esc(account.username)}` : ''}</span>`
-    : '<span class="pill warn">Not logged in yet</span> Log in, then come back. This page updates by itself.';
-  $('#login-btn').hidden = loggedIn;
-  $('#login-btn').href = LOGIN_URL;
+async function renderSetup(accounts, days) {
+  const rows = await Promise.all(Object.entries(SITES).map(async ([id, site]) => {
+    const on = !!settings.sites[id];
+    let state = '';
+    if (on) {
+      const session = site.sessionCookie ? !!(await chrome.cookies.get(site.sessionCookie))?.value : null;
+      const needs = days?.[id]?.status === 'needs_login' || session === false;
+      state = accounts[id] && !needs
+        ? `<span class="pill ok">Logged in${accounts[id].username ? ` as ${esc(accounts[id].username)}` : ''}</span>`
+        : needs ? '<span class="pill warn">Not logged in</span>' : '<span class="pill">Checked on the first run</span>';
+    }
+    return { id, on, ok: on && accounts[id] && !state.includes('warn'), html: `<div class="site-row">
+      <label><input type="checkbox" data-site="${id}" ${on ? 'checked' : ''}> ${esc(site.name)}</label>
+      <span class="muted small">${esc(site.what)}</span> ${state}
+      ${on && !state.includes('pill ok') ? `<a class="btn small" href="${esc(site.loginUrl)}" target="_blank" rel="noopener">Log in</a>` : ''}
+    </div>` };
+  }));
+  $('#site-list').innerHTML = rows.map((r) => r.html).join('');
+  const chosen = rows.filter((r) => r.on);
+  const loggedIn = chosen.length > 0 && chosen.every((r) => r.ok);
+  $('#step-login').className = `step ${loggedIn ? 'done' : 'todo'}`;
 
-  const tried = !!account;
+  const tried = Object.keys(accounts).length > 0;
   $('#step-try').className = `step ${tried ? 'done' : ''}`;
-  $('#step-ai').className = `step ${settings.useAI && settings.ai.apiKey ? 'done' : 'optional'}`;
+  const needsAI = settings.sites.gfg || settings.sites.codeforces;
+  $('#step-ai').className = `step ${settings.useAI && settings.ai.apiKey ? 'done' : needsAI ? 'todo' : 'optional'}`;
   const required = [loggedIn, true, true, tried];
   const n = required.filter(Boolean).length;
   const pill = $('#setup-progress');
@@ -127,22 +155,23 @@ async function renderSetup(account) {
   pill.className = `pill ${n === required.length ? 'ok' : 'warn'}`;
 }
 
-function renderToday(stored, busy, history) {
-  const today = currentToday(stored);
-  $('#today-date').textContent = `UTC ${today.date}`;
-  $('#today-status').innerHTML = statusHTML(today, busy);
-  const acts = [];
-  if (today.status === 'needs_login') acts.push(`<a class="btn primary" href="${LOGIN_URL}" target="_blank" rel="noopener">Log in to LeetCode</a>`);
-  if (today.status === 'ready') acts.push('<button class="primary" data-act="submit">Submit solution</button>');
-  if (!['accepted', 'already_solved', 'ready'].includes(today.status)) {
-    acts.push(`<button data-act="run" ${busy ? 'disabled' : ''}>${busy ? 'Working…' : 'Solve now'}</button>`);
-  }
-  if (today.problem?.link) acts.push(`<a class="btn" href="${esc(today.problem.link)}" target="_blank" rel="noopener">Open problem</a>`);
-  $('#today-actions').innerHTML = acts.join('');
-  $('#code-box').hidden = !today.code;
-  $('#code').textContent = today.code ?? '';
-  if (location.hash === '#today' && today.code) $('#code-box').open = true;
-  $('#week').innerHTML = weekHTML(lastDays(history, today, 14));
+function renderToday(days, busy, history) {
+  const sites = Object.keys(SITES).filter((id) => settings.sites[id]);
+  const openCode = location.hash === '#today';
+  $('#today-sites').innerHTML = sites.map((site) => {
+    const today = currentToday(days, site);
+    const p = today.problem;
+    return `<div class="today-site">
+      <div class="section-head"><h3>${esc(SITES[site].name)}</h3><span class="muted small">${esc(today.date)}</span></div>
+      ${statusHTML(today, busy)}
+      <div class="actions">${siteActions(site, today, busy)}
+        ${p?.link ? `<a class="btn" href="${esc(p.link)}" target="_blank" rel="noopener">Open problem</a>` : ''}</div>
+      ${today.code ? `<details ${openCode ? 'open' : ''}><summary>Show the code${today.lang ? ` (${esc(LANGS[today.lang]?.name ?? today.lang)})` : ''}</summary>
+        <pre class="code"><code>${esc(today.code)}</code></pre></details>` : ''}
+      <div class="week-wrap"><div class="label">Last 14 days</div>
+        <div class="week-dots">${weekHTML(lastDays(history, today, 14))}</div></div>
+    </div>`;
+  }).join('') || '<p class="muted">No sites turned on yet. Choose them in the setup guide below.</p>';
 }
 
 const RESULT = {
@@ -153,16 +182,17 @@ const RESULT = {
 function renderHistory(history) {
   const rows = [...history].reverse().slice(0, 60);
   const solved = history.filter((h) => ['accepted', 'already_solved'].includes(h.status)).length;
-  $('#history-summary').textContent = history.length ? `${solved} of ${history.length} days solved` : '';
+  $('#history-summary').textContent = history.length ? `${solved} of ${history.length} site-days solved` : '';
   $('#history-rows').innerHTML = rows.length
     ? rows.map((h) => `<tr>
         <td>${esc(h.date)}</td>
-        <td>${h.slug ? `<a href="${LC}/problems/${esc(h.slug)}/" target="_blank" rel="noopener">${esc(h.id)}. ${esc(h.title)}</a>` : '-'}</td>
+        <td>${esc(SITES[h.site ?? 'leetcode']?.name ?? h.site)}</td>
+        <td>${h.title ? `<a href="${esc(h.link ?? `https://leetcode.com/problems/${h.slug}/`)}" target="_blank" rel="noopener">${problemName(h.site ?? 'leetcode', h)}</a>` : '-'}</td>
         <td>${h.difficulty ? `<span class="pill diff-${esc(h.difficulty)}">${esc(h.difficulty)}</span>` : ''}</td>
         <td><span class="pill ${toneOf(h.status)}">${esc(RESULT[h.status] ?? h.status)}</span></td>
         <td class="muted">${esc(sourceLabel(h.source))}${h.runtime ? ` · ${esc(h.runtime)}` : ''}</td>
       </tr>`).join('')
-    : '<tr><td colspan="5" class="muted">Nothing yet. Results appear here after the first run.</td></tr>';
+    : '<tr><td colspan="6" class="muted">Nothing yet. Results appear here after the first run.</td></tr>';
 }
 
 function renderLog(log) {
@@ -175,30 +205,32 @@ function renderLog(log) {
 async function render() {
   const data = await loadAll();
   const history = data.history ?? [];
-  renderToday(data.today, data.busy, history);
+  renderToday(data.days, data.busy, history);
   renderHistory(history);
   renderLog(data.log ?? []);
-  await renderSetup(data.account);
+  await renderSetup(data.accounts ?? {}, data.days);
 }
 
 document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-act]');
+  const el = e.target.closest('button[data-act]');
   if (!el) return;
+  const { act, site } = el.dataset;
+  if (act === 'login') { chrome.tabs.create({ url: SITES[site].loginUrl }); return; }
   el.disabled = true;
   el.textContent = 'Working…';
-  send({ type: el.dataset.act });
+  send({ type: act, site });
 });
 
 async function init() {
   fillStaticControls();
   const { settings: s } = await chrome.storage.local.get('settings');
-  settings = { ...DEFAULT_SETTINGS, ...s, ai: { ...DEFAULT_SETTINGS.ai, ...(s?.ai ?? {}) } };
+  settings = merge(s);
   applySettingsToForm();
   wireForm();
   await render();
   onStoreChange((changes) => {
     if (changes.settings) {
-      settings = { ...DEFAULT_SETTINGS, ...changes.settings.newValue };
+      settings = merge(changes.settings.newValue);
     }
     render();
   });

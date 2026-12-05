@@ -1,5 +1,7 @@
+import { SITES, enabledSites } from '../src/sites.js';
+import { DEFAULT_SETTINGS } from '../src/lib.js';
 import {
-  $, esc, send, loadAll, onStoreChange, currentToday, statusHTML, lastDays, weekHTML, timeAgo, LOGIN_URL,
+  $, esc, send, loadAll, onStoreChange, currentToday, statusHTML, lastDays, weekHTML, timeAgo, siteActions,
 } from './common.js';
 
 const openDash = (hash = '') => {
@@ -8,21 +10,21 @@ const openDash = (hash = '') => {
 };
 
 async function render() {
-  const { settings = {}, today: stored, history = [], account, busy } = await loadAll();
-  const today = currentToday(stored);
-  $('#status').innerHTML = statusHTML(today, busy);
-
-  const actions = [];
-  if (today.status === 'needs_login') actions.push('<button class="primary" data-act="login">Log in to LeetCode</button>');
-  if (today.status === 'ready') actions.push('<button class="primary" data-act="submit">Submit solution</button>');
-  if (!['accepted', 'already_solved', 'ready'].includes(today.status)) {
-    actions.push(`<button ${today.status === 'needs_login' ? '' : 'class="primary"'} data-act="run" ${busy ? 'disabled' : ''}>${busy ? 'Working…' : 'Solve now'}</button>`);
-  }
-  if (today.code) actions.push('<button data-act="code">View code</button>');
-  $('#actions').innerHTML = actions.join('');
+  const { settings: stored = {}, days, history = [], accounts = {}, busy } = await loadAll();
+  const settings = { ...DEFAULT_SETTINGS, ...stored, sites: { ...DEFAULT_SETTINGS.sites, ...(stored.sites ?? {}) } };
+  const sites = enabledSites(settings);
+  $('#sites').innerHTML = sites.map((site) => {
+    const today = currentToday(days, site);
+    return `<section class="card">
+      <div class="site-name">${esc(SITES[site].name)}${accounts[site]?.username ? ` · ${esc(accounts[site].username)}` : ''}</div>
+      ${statusHTML(today, busy)}
+      <div class="actions">${siteActions(site, today, busy)}${today.code ? '<button data-act="code">View code</button>' : ''}</div>
+      <div class="week-dots">${weekHTML(lastDays(history, today))}</div>
+    </section>`;
+  }).join('') || '<section class="card muted">No sites turned on. <a href="#" data-act="sites">Choose sites</a>.</section>';
 
   const hint = $('#hint');
-  if (!account) {
+  if (!Object.keys(accounts).length) {
     hint.hidden = false;
     hint.innerHTML = 'First time here? <a href="#" data-act="guide">Open the 2-minute setup guide</a>.';
   } else if (settings.enabled === false) {
@@ -32,25 +34,25 @@ async function render() {
     hint.hidden = true;
   }
 
-  $('#week').innerHTML = weekHTML(lastDays(history, today));
-  const who = account?.username ? `Signed in as ${esc(account.username)}` : 'Not checked yet';
+  const lastRun = Math.max(0, ...sites.map((s) => days?.[s]?.lastRun ?? 0));
   const mode = settings.autoSubmit === false ? 'asks before submitting' : 'submits automatically';
-  $('#footer').innerHTML = `${who} · ${mode}${today.lastRun ? ` · last run ${timeAgo(today.lastRun)}` : ''}`;
+  $('#footer').innerHTML = `${mode}${lastRun ? ` · last run ${timeAgo(lastRun)}` : ''}`;
 }
 
-document.addEventListener('click', async (e) => {
+document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
   e.preventDefault();
-  const act = el.dataset.act;
-  if (act === 'login') { chrome.tabs.create({ url: LOGIN_URL }); window.close(); }
+  const { act, site } = el.dataset;
+  if (act === 'login') { chrome.tabs.create({ url: SITES[site].loginUrl }); window.close(); }
   if (act === 'guide') openDash('#setup');
+  if (act === 'sites') openDash('#setup');
   if (act === 'settings') openDash('#settings');
   if (act === 'code') openDash('#today');
   if (act === 'run' || act === 'submit') {
     el.disabled = true;
     el.textContent = 'Working…';
-    send({ type: act }); // progress shows up through storage changes
+    send({ type: act, site }); // progress shows up through storage changes
   }
 });
 $('#open-dash').addEventListener('click', () => openDash());

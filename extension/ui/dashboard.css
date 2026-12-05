@@ -87,3 +87,9 @@ details summary { cursor: pointer; margin-top: 14px; color: var(--accent); }
   .flow li span { grid-column: 2; }
   .log li { grid-template-columns: 1fr; gap: 0; }
 }
+
+.today-sites { display: grid; gap: 22px; }
+.today-site + .today-site { border-top: 1px solid var(--border); padding-top: 18px; }
+.site-list { display: grid; gap: 8px; margin-top: 10px; }
+.site-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.site-row label { min-width: 150px; font-weight: 600; }

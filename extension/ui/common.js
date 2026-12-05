@@ -1,5 +1,5 @@
 // Helpers shared by the popup and the dashboard.
-import { utcDate } from '../src/lib.js';
+import { SITES } from '../src/sites.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -9,17 +9,17 @@ export const esc = (s) =>
 export const send = (msg) => chrome.runtime.sendMessage(msg);
 
 export const loadAll = () =>
-  chrome.storage.local.get(['settings', 'today', 'history', 'account', 'log', 'busy']);
+  chrome.storage.local.get(['settings', 'days', 'history', 'accounts', 'log', 'busy']);
 
 export function onStoreChange(cb) {
   chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local') cb(changes); });
 }
 
-export const LOGIN_URL = 'https://leetcode.com/accounts/login/';
-
-// Today's state for display. A stored "today" from an earlier date counts as not run yet.
-export function currentToday(today) {
-  return today && today.date === utcDate() ? today : { date: utcDate(), status: 'pending' };
+// Today's state for display. A stored day from an earlier date counts as not run yet.
+export function currentToday(days, site) {
+  const date = SITES[site].date();
+  const t = days?.[site];
+  return t && t.date === date ? t : { site, date, status: 'pending' };
 }
 
 export function statusInfo(today, busy) {
@@ -30,7 +30,7 @@ export function statusInfo(today, busy) {
     accepted: { tone: 'ok', icon: '✓', label: 'Solved. Accepted' },
     already_solved: { tone: 'ok', icon: '✓', label: 'Already solved today' },
     ready: { tone: 'warn', icon: '!', label: 'Solution ready. Waiting for you' },
-    needs_login: { tone: 'warn', icon: '!', label: 'Log in to LeetCode' },
+    needs_login: { tone: 'warn', icon: '!', label: `Log in to ${SITES[today.site]?.name ?? 'the site'}` },
     failed: { tone: 'bad', icon: '✕', label: 'Couldn\'t solve it automatically' },
   };
   return map[s] ?? map.pending;
@@ -40,7 +40,7 @@ export function statusHTML(today, busy) {
   const info = statusInfo(today, busy);
   const p = today.problem;
   const msg = today.status === 'pending'
-    ? 'It runs on its own every 20 minutes while Chrome is open, at start-up and when the laptop wakes.'
+    ? 'It runs on its own every 20 minutes while the browser is open, at start-up and when the laptop wakes.'
     : today.message ?? '';
   return `
     <div class="status tone-${info.tone}">
@@ -51,15 +51,19 @@ export function statusHTML(today, busy) {
       </div>
     </div>
     ${p ? `<div class="problem">
-      <a href="${esc(p.link)}" target="_blank" rel="noopener">${esc(p.id)}. ${esc(p.title)}</a>
+      <a href="${esc(p.link)}" target="_blank" rel="noopener">${problemName(today.site, p)}</a>
       <span class="pill diff-${esc(p.difficulty)}">${esc(p.difficulty)}</span>
       ${today.source ? `<span class="pill">${esc(sourceLabel(today.source))}</span>` : ''}
     </div>` : ''}`;
 }
 
+export const problemName = (site, p) =>
+  `${site === 'leetcode' || site === 'codeforces' ? `${esc(p.id)}. ` : ''}${esc(p.title)}`;
+
 export function sourceLabel(src = '') {
   if (src === 'you') return 'solved by you';
   if (src.startsWith('repo:')) return 'known solution';
+  if (src.startsWith('editorial:')) return 'official editorial';
   if (src.startsWith('ai:')) return `AI (${src.slice(3)})`;
   return src;
 }
@@ -67,17 +71,17 @@ export function sourceLabel(src = '') {
 export const toneOf = (status) =>
   ({ accepted: 'ok', already_solved: 'ok', ready: 'warn', needs_login: 'warn', failed: 'bad' })[status] ?? '';
 
-// Last 7 UTC days, oldest first.
+// Last n days of one site (in that site's own day boundaries), oldest first.
 export function lastDays(history = [], today, n = 7) {
-  const byDate = Object.fromEntries(history.map((h) => [h.date, h.status]));
-  if (today?.status && today.status !== 'pending') byDate[today.date] = today.status;
+  const site = today.site;
+  const byDate = Object.fromEntries(history.filter((h) => (h.site ?? 'leetcode') === site).map((h) => [h.date, h.status]));
+  if (today.status !== 'pending') byDate[today.date] = today.status;
   const out = [];
   for (let i = n - 1; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 86400e3);
-    const date = utcDate(d);
+    const date = SITES[site].date(new Date(Date.now() - i * 86400e3));
     out.push({
       date,
-      label: i === 0 ? 'Today' : d.toLocaleDateString(undefined, { weekday: 'short', timeZone: 'UTC' }),
+      label: i === 0 ? 'Today' : new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', timeZone: 'UTC' }),
       tone: toneOf(byDate[date]),
     });
   }
@@ -94,4 +98,18 @@ export function timeAgo(t) {
   if (s < 3600) return `${Math.round(s / 60)} min ago`;
   if (s < 86400) return `${Math.round(s / 3600)} h ago`;
   return new Date(t).toLocaleString();
+}
+
+// Buttons for one site's card (popup and dashboard). Clicks are handled through data-act/data-site.
+export function siteActions(site, today, busy) {
+  const s = SITES[site];
+  const a = (act, label, primary) =>
+    `<button ${primary ? 'class="primary"' : ''} data-act="${act}" data-site="${site}" ${busy && act !== 'login' ? 'disabled' : ''}>${label}</button>`;
+  const out = [];
+  if (today.status === 'needs_login') out.push(a('login', `Log in to ${esc(s.name)}`, true));
+  if (today.status === 'ready') out.push(a('submit', s.manualSubmit ? 'Open &amp; fill in' : 'Submit solution', true));
+  if (!['accepted', 'already_solved', 'ready'].includes(today.status)) {
+    out.push(a('run', busy ? 'Working…' : 'Solve now', today.status !== 'needs_login'));
+  }
+  return out.join('');
 }

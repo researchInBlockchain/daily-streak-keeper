@@ -1,6 +1,13 @@
-# Daily Streak Keeper for LeetCode
+# Daily Streak Keeper
 
-A Chrome / Edge extension that keeps your LeetCode daily streak. While your browser is open, it checks the problem of the day, finds a working solution, runs it on the example tests and submits it. It needs no server, no password and no paid API.
+A Chrome / Edge extension that keeps your daily coding streak on **LeetCode, GeeksforGeeks, CodeChef and Codeforces**. While your browser is open, it picks each site's problem for the day, finds a working solution and submits it. It needs no server, no password and no paid API.
+
+| Site | Problem it picks | Where the solution comes from | Submits |
+|---|---|---|---|
+| LeetCode | Daily problem | [doocs/leetcode](https://github.com/doocs/leetcode), then the AI | Automatically, after the example tests pass |
+| GeeksforGeeks | Problem of the Day | The AI (needs a free key) | Automatically; failures go back to the AI |
+| CodeChef | Easiest practice problem you haven't tried (its streak counts any practice submission); skipped if you already practised today | The official editorial's code, then the AI | Automatically |
+| Codeforces | Newest unsolved 800-rated problem (there is no daily problem) | The AI (needs a free key) | **You** click Submit: Codeforces shows a Cloudflare check before every submit, so the extension opens the submit page with the code filled in |
 
 **Website & download:** https://researchinblockchain.github.io/daily-streak-keeper/
 
@@ -9,11 +16,11 @@ A Chrome / Edge extension that keeps your LeetCode daily streak. While your brow
 ## Features
 
 - **Hands-off.** It checks every 20 minutes, at browser start-up, when the laptop wakes or comes back online, and right after you log in. Once today's problem is solved, every later check stops immediately.
-- **Known solutions first.** It looks up the open-source [doocs/leetcode](https://github.com/doocs/leetcode) collection (through the jsDelivr CDN).
-- **Optional free AI backup.** For brand-new problems, Google Gemini, Groq or OpenRouter (with your own free key) writes a solution. Failed tests are fed back to the AI to fix.
+- **Known solutions first.** LeetCode: the open-source [doocs/leetcode](https://github.com/doocs/leetcode) collection (through the jsDelivr CDN). CodeChef: the official editorial's code.
+- **Free AI backup.** Google Gemini, Groq or OpenRouter (with your own free key) writes a solution when no known one works. Needed for GeeksforGeeks and Codeforces. Failed tests are fed back to the AI to fix.
 - **Safe submits.** Every candidate must pass the example tests before it's submitted, with at most N submissions per day.
 - **Two modes:** *Automatically*, or *Ask me first* (you read the code and click Submit).
-- **Guided UI:** a popup with today's status and a 7-day strip, and a dashboard with a setup guide, how-it-works, history, settings and activity log.
+- **Guided UI:** a popup with one card per site (status and a 7-day strip), and a dashboard with a setup guide (turn sites on, log in), how-it-works, history, settings and activity log.
 - **Private.** Everything stays in `chrome.storage.local`, and there is no analytics.
 
 ## Install (developer mode)
@@ -21,14 +28,14 @@ A Chrome / Edge extension that keeps your LeetCode daily streak. While your brow
 1. Download **[daily-streak-keeper.zip](https://github.com/researchInBlockchain/daily-streak-keeper/releases/latest/download/daily-streak-keeper.zip)** and unzip it somewhere permanent. (Or clone this repo and use the `extension/` folder.)
 2. Open `chrome://extensions` (or `edge://extensions`) and turn on **Developer mode**.
 3. Click **Load unpacked** and select the unzipped folder (the one containing `manifest.json`).
-4. The setup guide opens. Log in to leetcode.com in the same browser and click **Solve today's problem now**.
+4. The setup guide opens. Turn on the sites you want, log in to them in the same browser, add a free AI key if you use GeeksforGeeks or Codeforces, and click **Solve today's problems now**.
 
 ## How it works
 
 ```
 alarm / startup / wake / online / login
         │
-        ▼
+        ▼  (for each site you turned on: LeetCode shown, the others follow the same steps)
  already solved today? ── yes ──► stop
         │ no
         ▼
@@ -51,7 +58,9 @@ alarm / startup / wake / online / login
 | `extension/src/background.js` | Service worker: decides *when* to run |
 | `extension/src/agent.js` | Orchestration, storage, background-tab transport, notifications |
 | `extension/src/solver.js` | Solving pipeline (no browser APIs, so it's testable in Node) |
-| `extension/src/leetcode.js` | LeetCode API client (GraphQL, run, submit, judge polling) |
+| `extension/src/sites.js` | The site list: names, permissions, login pages, day boundaries |
+| `extension/src/leetcode.js` | LeetCode client (GraphQL, run, submit, judge polling) |
+| `extension/src/gfg.js` · `codechef.js` · `codeforces.js` | The other site clients (same interface: `whoami`, `today`, `known`, `submit`) |
 | `extension/src/ai.js` | Gemini / Groq / OpenRouter |
 | `extension/src/lib.js` | Pure helpers |
 | `extension/ui/` | Popup and dashboard |
@@ -64,7 +73,7 @@ npm test
 ```bash
 npm run test:live
 ```
-`npm test` runs the unit tests. `npm run test:live` checks the public endpoints: it fetches today's problem and a known solution, with no login.
+`npm test` runs the unit tests. `npm run test:live` checks the public endpoints of all four sites with no login: today's LeetCode problem and its known solution, the GFG Problem of the Day, CodeChef's easiest practice problem and its editorial code, and the Codeforces problem list.
 
 Build the zip for the Chrome Web Store:
 
@@ -85,7 +94,7 @@ Regenerate icons with `python scripts/make_icons.py` (needs Pillow).
 
 ## Disclaimer
 
-Not affiliated with or endorsed by LeetCode. Automated submissions may conflict with LeetCode's terms of service; use it on your own account at your own risk. Solutions from doocs/leetcode are written by its contributors (CC BY-SA 4.0). This tool keeps a streak; it doesn't teach you algorithms.
+Not affiliated with or endorsed by LeetCode, GeeksforGeeks, CodeChef or Codeforces. Automated submissions may conflict with these sites' terms of service; use it on your own accounts at your own risk. Solutions from doocs/leetcode are written by its contributors (CC BY-SA 4.0). This tool keeps a streak; it doesn't teach you algorithms.
 
 ## License
 

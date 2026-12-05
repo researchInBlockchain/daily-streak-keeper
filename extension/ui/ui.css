@@ -169,3 +169,7 @@ body.popup { width: 360px; padding: 12px; display: grid; gap: 12px; }
 .bar strong { font-size: 15px; }
 body.popup .card { padding: 14px; }
 .label { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+.site-name { font-size: 12px; font-weight: 700; letter-spacing: .02em; color: var(--muted); margin-bottom: 8px; text-transform: uppercase; }
+#sites { display: grid; gap: 10px; }
+body.popup .week-dots { margin-top: 12px; }
+body.popup .day i { height: 10px; }

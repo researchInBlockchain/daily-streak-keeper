@@ -27,12 +27,19 @@ export const DEFAULT_SETTINGS = {
   maxSubmissions: 3,      // real submissions per day, at most
   maxAIAttempts: 4,       // write -> test -> fix rounds for the AI
   notify: true,
+  // which sites to keep a streak on (the others need their host permission granted first)
+  sites: { leetcode: true, gfg: false, codechef: false, codeforces: false },
 };
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The daily problem switches at 00:00 UTC, so "today" is the UTC date.
 export const utcDate = (d = new Date()) => d.toISOString().slice(0, 10);
+// GFG and CodeChef count days in India time (UTC+5:30).
+export const istDate = (d = new Date()) => utcDate(new Date(d.getTime() + 330 * 60e3));
+// Codeforces counts days in the user's own time zone; assume it matches this computer's.
+export const localDate = (d = new Date()) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 const ENTITIES = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', le: '≤', ge: '≥',
@@ -101,11 +108,14 @@ export function describeFailure(res = {}, testInput = '') {
 
 export function buildPrompt(q, lang, snippet) {
   const name = LANGS[lang]?.name ?? lang;
-  return `Solve LeetCode problem ${q.questionFrontendId}. ${q.title} (${q.difficulty}).\n\n` +
+  const shape = snippet
+    ? 'Use exactly this starter code and keep the class and method signatures unchanged:\n' +
+      '```' + lang + '\n' + snippet + '\n```\n'
+    : 'Write a complete program that reads the input from standard input and prints the answer to standard output, ' +
+      'exactly in the input/output format above.\n';
+  return `Solve ${q.site ?? 'LeetCode'} problem ${q.questionFrontendId}. ${q.title} (${q.difficulty}).\n\n` +
     `${htmlToText(q.content || '')}\n\n` +
-    `Write a correct solution in ${name} that is efficient enough for the constraints above. ` +
-    `Use exactly this starter code and keep the class and method signatures unchanged:\n` +
-    '```' + lang + '\n' + snippet + '\n```\n' +
+    `Write a correct solution in ${name} that is efficient enough for the constraints above. ` + shape +
     'Think about edge cases and the time complexity the constraints require. ' +
     'Reply with ONLY the complete code in a single fenced code block.';
 }
